@@ -260,7 +260,20 @@ AllocatorStats FreeListAllocator::stats() const noexcept {
 
 bool FreeListAllocator::owns(const void *ptr) const noexcept {
     const auto *byte_ptr = static_cast<const std::byte *>(ptr);
-    return byte_ptr >= arena_base_ + sizeof(BlockHeader) && byte_ptr < arena_base_ + capacity_bytes_;
+    if (byte_ptr < arena_base_ + sizeof(BlockHeader) || byte_ptr >= arena_base_ + capacity_bytes_) {
+        return false;
+    }
+    // Every real payload address is (block header address) + sizeof(BlockHeader),
+    // and both the arena base and sizeof(BlockHeader) are multiples of
+    // kMaxSupportedAlignment, so a genuine payload pointer is always
+    // kMaxSupportedAlignment-aligned. Reject anything else here, before
+    // it is ever cast to BlockHeader* and dereferenced below - otherwise
+    // a pointer that merely lies inside the arena (e.g. a few bytes into
+    // a payload) but isn't an allocation's start would be reinterpreted
+    // as a misaligned BlockHeader, which is undefined behavior (caught
+    // by UBSan) even though the bounds check alone looks fine.
+    auto addr = reinterpret_cast<std::uintptr_t>(byte_ptr);
+    return addr % kMaxSupportedAlignment == 0;
 }
 
 bool FreeListAllocator::check_invariants() const noexcept {
